@@ -222,6 +222,13 @@ world.DestroyEntity(player);
 
 // 延迟销毁（帧末统一处理，遍历中安全）
 world.DestroyEntityDeferred(player.Index);
+
+// 批量创建：一次 archetype 查找 + 一次行预留，结果写入 destination
+Entity[] workers = new Entity[1000];
+world.CreateEntityBatch(mask, workers.Length, workers);
+
+// 批量销毁：逐实体语义一致；无 buffer/父子/监听器时走快路径
+world.DestroyEntityBatch(workers);
 ```
 
 ### 3.2 组件增删改查

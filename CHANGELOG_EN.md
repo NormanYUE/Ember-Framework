@@ -2,6 +2,28 @@
 
 All notable changes to the Ember ECS Framework.
 
+## [1.16.0] — Batch entity creation and recycling
+
+### Added
+
+- **`World.CreateEntityBatch(ComponentMask initialMask, int count, Entity[] destination, int startIndex = 0)`**:
+  creates `count` entities sharing one mask with a single archetype lookup and one row reservation; ids
+  and versions are allocated in one tight loop and written to the caller's array.
+- **Batch destroy fast path**: `DestroyEntityBatch` pops tail rows per archetype and notifies each chunk
+  once when the world has no buffers, no parent/child links, and no destroy listeners; otherwise it falls
+  back to the per-entity path.
+
+### Changed
+
+- The entity free-list changed from `Queue<int>` (FIFO) to `FreeIndexList` (int[] + count, LIFO). Entity
+  handles and versioning are unchanged, but index reuse is now last-in-first-out — an observable behavior
+  change.
+
+### Performance
+
+- IL2CPP Player, 100k: batch spawn 2.70 ns/entity (Entities 1.3.14 on the same machine: 2.29, 1.18×);
+  batch despawn 6.52 ns/entity (Entities: 4.19, 1.56×).
+
 ## [1.15.0] — Native buffer views for Jobs/Burst, capacity reservation, entity buffer API renames
 
 ### Added

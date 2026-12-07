@@ -220,6 +220,13 @@ world.DestroyEntity(player);
 
 // Deferred destruction (batched at end of frame, safe during iteration)
 world.DestroyEntityDeferred(player.Index);
+
+// Batch create: one archetype lookup + one row reservation, results written to destination
+Entity[] workers = new Entity[1000];
+world.CreateEntityBatch(mask, workers.Length, workers);
+
+// Batch destroy: same semantics as per-entity; fast path when no buffers/parent-child/listeners
+world.DestroyEntityBatch(workers);
 ```
 
 ### 3.2 Component Add / Remove / Get / Set

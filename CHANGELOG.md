@@ -2,6 +2,26 @@
 
 All notable changes to the Ember ECS Framework.
 
+## [1.16.0] — 批量实体创建与回收
+
+### Added
+
+- **`World.CreateEntityBatch(ComponentMask initialMask, int count, Entity[] destination, int startIndex = 0)`**：
+  一次 archetype 查找、一次行预分配，批量创建同 mask 的实体并写入调用方数组；实体 id / version
+  在单个紧凑循环里分配。
+- **批量回收快路径**：`DestroyEntityBatch` 在无 buffer、无父子关系、无销毁监听器时按 archetype
+  缓存尾行弹出，每个 chunk 只通知一次；条件不满足时回退到原有逐实体路径。
+
+### Changed
+
+- 实体索引 free-list 由 `Queue<int>`（FIFO）改为 `FreeIndexList`（int[] + count，LIFO）。
+  实体句柄与版本语义不变，但索引复用顺序变为后进先出，属于可观察的行为变化。
+
+### Performance
+
+- IL2CPP Player 100k：批量 spawn 2.70 ns/实体（Entities 1.3.14 同机 2.29，1.18×）；
+  批量 despawn 6.52 ns/实体（Entities 4.19，1.56×）。
+
 ## [1.15.0] — 原生 buffer 视图（Job/Burst）、容量预留与实体 buffer API 改名
 
 ### Added
