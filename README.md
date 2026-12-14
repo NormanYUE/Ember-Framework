@@ -22,7 +22,7 @@
     }
   ],
   "dependencies": {
-    "com.ember.ecs": "1.8.0"
+    "com.ember.ecs": "1.17.0"
   }
 }
 ```
@@ -255,7 +255,7 @@ world.AddComponentBatch(entities, new Health { Current = 100, Max = 100 });
 world.RemoveComponentBatch<DeadTag>(entities);
 ```
 
-在 1.16.1 中，已知组件存在时可直接调用 `SetComponent`。存在性不确定时用 `AddOrSetComponent`。Tag 只表示存在性，`TryGetComponentRef<T>` 对 Tag 返回 `false`，请用 `HasComponent<T>` 查询。
+已知组件存在时可直接调用 `SetComponent`。存在性不确定时用 `AddOrSetComponent`。Tag 只表示存在性，`TryGetComponentRef<T>` 对 Tag 返回 `false`，请用 `HasComponent<T>` 查询。
 
 反复批量创建和销毁时，可复用实体数组和已有空行。各原型的空块池默认最多保留 8 块。需要回收内存时，在查询和作业结束后调用 `world.TrimExcess()`，释放尾部空块和池内空块。下一次增长可能重新分配存储。
 
@@ -318,9 +318,9 @@ if (world.TryResolve(handle, out var live))
 
 ## 4. 系统（System）
 
-### 4.1 唯一系统基类
+### 4.1 系统基类
 
-业务系统统一继承 `SystemBase`，重写 `OnTick(SystemContext ctx)`。全局逻辑、Chunk 遍历、实体遍历都通过 `SystemContext` 提供的查询 API 表达。
+业务系统可直接继承 `SystemBase`，重写 `OnTick(SystemContext ctx)`。需要为多个 Burst 阶段共用一组列时可用第 4.9 节的 `ChunkPipelineSystem<TChunk>`。
 
 系统通过 `ticker.Register<T>()` 注册到指定 Ticker，由用户决定在 Unity 哪个生命周期驱动。
 
@@ -568,6 +568,69 @@ EcsSystem（共享生命周期）
 **HybridCLR：** AOT 程序集使用普通 `Burst`；标准热更新程序集使用 `Managed`，仍由 Unity Jobs 调度但不进行 Burst 编译；支持热更新 Burst 的 HybridCLR 版本可使用 `BurstHotUpdate`。外部 Burst 依赖变化时必须递增版本盐，例如从 `battle-jobs-v1` 改为 `battle-jobs-v2`。
 
 `SystemBase` 未声明访问时自动保守策略（与所有系统互斥）。
+
+### 4.9 在一次查询中执行多个 Burst 阶段
+
+当多个阶段操作同一批实体时，可继承 `ChunkPipelineSystem<TChunk>`。框架每帧为非空 chunk 各调用一次 `BindChunk`，复用描述符列表，然后调用一次 `ExecutePipeline`。空查询也会执行回调，两个计数均为零。固定查询可在 `OnPipelineCreate` 中缓存，业务容器在 `OnPipelineDestroy` 中释放。创建中途失败时也会调用清理钩子。
+
+以下示例使用第 2 节的 `Position` 和 `Health`。把各声明放在消费方的独立 C# 文件中，按需导入 `Ember`、`Unity.Burst`、`Unity.Collections` 和 `Unity.Jobs`，通过 `ticker.Register<MovePipeline>()` 注册。
+
+```csharp
+public struct MoveColumns
+{
+    public JobColumn<Position> Positions;
+    public ReadOnlyJobColumn<Health> Health;
+}
+
+[BurstCompile]
+public struct MoveRows : IJob
+{
+    [ReadOnly] public NativeArray<MoveColumns> Chunks;
+    public float DeltaTime;
+
+    public void Execute()
+    {
+        for (int c = 0; c < Chunks.Length; c++)
+        {
+            var columns = Chunks[c];
+            for (int i = 0; i < columns.Positions.Count; i++)
+            {
+                if (columns.Health.IsCreated && columns.Health[i].Current <= 0) continue;
+                columns.Positions[i].X += DeltaTime;
+            }
+        }
+    }
+}
+
+public sealed class MovePipeline : ChunkPipelineSystem<MoveColumns>
+{
+    private EntityQuery m_Query;
+
+    protected override void OnPipelineCreate() =>
+        m_Query = new EntityQuery(new ComponentMask().With<Position>());
+
+    protected override void DeclareAccess(AccessBuilder access) =>
+        access.Write<Position>().Read<Health>();
+
+    protected override EntityQuery GetQuery() => m_Query;
+
+    protected override MoveColumns BindChunk(SystemChunk chunk) => new MoveColumns
+    {
+        Positions = chunk.BindWrite<Position>(),
+        Health = chunk.BindOptionalRead<Health>()
+    };
+
+    protected override void ExecutePipeline(SystemContext ctx, NativeArray<MoveColumns> chunks, int entityCount)
+    {
+        new MoveRows { Chunks = chunks, DeltaTime = ctx.DeltaTime }.Run();
+    }
+}
+```
+
+- `BindRead<T>` 绑定必需的只读列，`BindWrite<T>` 允许原地写入。`BindOptionalRead<T>` 在缺列时返回 `IsCreated == false`，仍须声明读权限。Tag 没有数据列。
+- `[ReadOnly]` 只约束描述符数组。列是借用的内存，Unity 无法替你检查别名。多个阶段可在同一回调内通过 JobHandle 串联，所有作业都必须在返回或异常退出前完成。禁止跨帧保存视图，结构变更通过 `ctx.ECB` 延后执行。
+- 默认索引检查行号。仅当所有列源于同一 chunk，且已验证可选列存在、行号在有效范围内时，才考虑 `UnsafeRows`。越界或使用过期地址可能损坏内存。
+- 分桶时将各桶计数写入长度至少为 `bucketCount + 1` 的 `offsets`。先调用 `BucketPacking.TryBuildEnds(offsets, bucketCount, itemCount)`，再按原顺序串行调用 `PushReverse(offsets, bucketCount, bucket, items, item)`。调用方须保证每桶写入次数与计数严格相等。完成后桶 b 的区间为 `[offsets[b], offsets[b + 1])`，桶内顺序等同于逐项头插。
 
 ## 5. 查询（Query）
 
