@@ -2,6 +2,12 @@
 
 All notable changes to the Ember ECS Framework.
 
+## [1.16.1] — 实体与组件访问
+
+- 优化单个实体的创建和销毁。批量创建按块复用索引，批量销毁修正混合原型下的空行定位。
+- 优化已有组件的读写和增删。源块按行完整入选且目标块有连续空间时，批量迁移可以整列复制。
+- 对没有数据的 Tag，`TryGetComponentRef<T>` 返回 `false`。`TrimExcess()` 同时释放各原型尾部的空块和池内空块。
+
 ## [1.16.0] — 批量实体创建与回收
 
 ### Added

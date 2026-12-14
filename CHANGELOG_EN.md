@@ -2,6 +2,12 @@
 
 All notable changes to the Ember ECS Framework.
 
+## [1.16.1] — Entity and component access
+
+- Reduce the cost of entity creation and destruction. Batch creation reuses indices by chunk. Batch destruction tracks free rows correctly across archetypes.
+- Speed up component reads, writes and structural changes. Batch moves can copy whole columns when the entire source chunk is selected in row order and the target has enough contiguous space.
+- `TryGetComponentRef<T>` returns `false` for data-free tags. `TrimExcess()` releases trailing empty chunks as well as pooled chunks.
+
 ## [1.16.0] — Batch entity creation and recycling
 
 ### Added

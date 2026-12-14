@@ -255,6 +255,10 @@ world.AddComponentBatch(entities, new Health { Current = 100, Max = 100 });
 world.RemoveComponentBatch<DeadTag>(entities);
 ```
 
+在 1.16.1 中，已知组件存在时可直接调用 `SetComponent`。存在性不确定时用 `AddOrSetComponent`。Tag 只表示存在性，`TryGetComponentRef<T>` 对 Tag 返回 `false`，请用 `HasComponent<T>` 查询。
+
+反复批量创建和销毁时，可复用实体数组和已有空行。各原型的空块池默认最多保留 8 块。需要回收内存时，在查询和作业结束后调用 `world.TrimExcess()`，释放尾部空块和池内空块。下一次增长可能重新分配存储。
+
 ### 3.3 高性能 int 索引访问
 
 在系统遍历中，可直接用 `entityIndex`（Entity.Index）访问，避免 Exists 检查：

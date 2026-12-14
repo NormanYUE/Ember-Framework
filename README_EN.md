@@ -254,6 +254,10 @@ world.AddComponentBatch(entities, new Health { Current = 100, Max = 100 });
 world.RemoveComponentBatch<DeadTag>(entities);
 ```
 
+In 1.16.1, use `SetComponent` when the entity already has the component. Use `AddOrSetComponent` when presence is uncertain. Tags have no storage, so `TryGetComponentRef<T>` returns `false` for a tag. Check its presence with `HasComponent<T>`.
+
+Repeated batches can reuse the entity array and vacant rows. The pool keeps up to eight empty chunks per archetype by default. To free trailing empty chunks and pooled chunks, call `world.TrimExcess()` after queries and jobs finish. Later growth may allocate new storage.
+
 ### 3.3 High-Performance int Index Access
 
 During system iteration, use `entityIndex` (Entity.Index) directly to avoid Exists checks:
