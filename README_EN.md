@@ -22,7 +22,7 @@
     }
   ],
   "dependencies": {
-    "com.ember.ecs": "1.8.0"
+    "com.ember.ecs": "1.17.0"
   }
 }
 ```
@@ -254,6 +254,10 @@ world.AddComponentBatch(entities, new Health { Current = 100, Max = 100 });
 world.RemoveComponentBatch<DeadTag>(entities);
 ```
 
+Use `SetComponent` when the entity already has the component. Use `AddOrSetComponent` when presence is uncertain. Tags have no storage, so `TryGetComponentRef<T>` returns `false` for a tag. Check its presence with `HasComponent<T>`.
+
+Repeated batches can reuse the entity array and vacant rows. The pool keeps up to eight empty chunks per archetype by default. To free trailing empty chunks and pooled chunks, call `world.TrimExcess()` after queries and jobs finish. Later growth may allocate new storage.
+
 ### 3.3 High-Performance int Index Access
 
 During system iteration, use `entityIndex` (Entity.Index) directly to avoid Exists checks:
@@ -313,9 +317,9 @@ if (world.TryResolve(handle, out var live))
 
 ## 4. Systems
 
-### 4.1 The Single System Base Class
+### 4.1 System Base Classes
 
-All game systems inherit from `SystemBase` and override `OnTick(SystemContext ctx)`. Global logic, Chunk iteration, and entity traversal are all expressed through the query API provided by `SystemContext`.
+Use `SystemBase` and override `OnTick(SystemContext ctx)` for a general system. See section 4.9 for `ChunkPipelineSystem<TChunk>` when several Burst stages share the same columns.
 
 Systems are registered to a specific Ticker via `ticker.Register<T>()`, and the user decides which Unity lifecycle drives each Ticker.
 
@@ -564,6 +568,69 @@ EcsSystem (shared lifecycle)
 **HybridCLR:** use regular `Burst` for AOT assemblies; use `Managed` for standard hot-update assemblies, which remain scheduled through Unity Jobs without Burst compilation; HybridCLR editions that support hot-update Burst can use `BurstHotUpdate`. Increment the version salt when an external Burst dependency changes, for example from `battle-jobs-v1` to `battle-jobs-v2`.
 
 `SystemBase` with undeclared access automatically adopts a conservative strategy (mutually exclusive with all other systems).
+
+### 4.9 Running several Burst stages over one query
+
+Use `ChunkPipelineSystem<TChunk>` when several stages work on the same entities. Each tick, Ember calls `BindChunk` once per nonempty chunk, reuses the descriptor list, and calls `ExecutePipeline` once. Empty results still invoke the callback with both counts at zero. Cache a fixed query in `OnPipelineCreate`. Release your own resources in `OnPipelineDestroy`, which also runs if creation fails partway through.
+
+This example uses `Position` and `Health` from section 2. Place each declaration in its own C# file in the consuming Unity assembly. Import `Ember`, `Unity.Burst`, `Unity.Collections` and `Unity.Jobs` as needed. Register with `ticker.Register<MovePipeline>()`.
+
+```csharp
+public struct MoveColumns
+{
+    public JobColumn<Position> Positions;
+    public ReadOnlyJobColumn<Health> Health;
+}
+
+[BurstCompile]
+public struct MoveRows : IJob
+{
+    [ReadOnly] public NativeArray<MoveColumns> Chunks;
+    public float DeltaTime;
+
+    public void Execute()
+    {
+        for (int c = 0; c < Chunks.Length; c++)
+        {
+            var columns = Chunks[c];
+            for (int i = 0; i < columns.Positions.Count; i++)
+            {
+                if (columns.Health.IsCreated && columns.Health[i].Current <= 0) continue;
+                columns.Positions[i].X += DeltaTime;
+            }
+        }
+    }
+}
+
+public sealed class MovePipeline : ChunkPipelineSystem<MoveColumns>
+{
+    private EntityQuery m_Query;
+
+    protected override void OnPipelineCreate() =>
+        m_Query = new EntityQuery(new ComponentMask().With<Position>());
+
+    protected override void DeclareAccess(AccessBuilder access) =>
+        access.Write<Position>().Read<Health>();
+
+    protected override EntityQuery GetQuery() => m_Query;
+
+    protected override MoveColumns BindChunk(SystemChunk chunk) => new MoveColumns
+    {
+        Positions = chunk.BindWrite<Position>(),
+        Health = chunk.BindOptionalRead<Health>()
+    };
+
+    protected override void ExecutePipeline(SystemContext ctx, NativeArray<MoveColumns> chunks, int entityCount)
+    {
+        new MoveRows { Chunks = chunks, DeltaTime = ctx.DeltaTime }.Run();
+    }
+}
+```
+
+- `BindRead<T>` requires a read-only column. `BindWrite<T>` allows in-place writes. `BindOptionalRead<T>` returns a view with `IsCreated == false` for absent data and still requires declared read access. Tags have no column.
+- `[ReadOnly]` applies to the descriptor array. Unity cannot check aliases to the borrowed columns. Chain stages with JobHandle dependencies and complete every job before returning or throwing. Never keep views across ticks. Defer structural changes through `ctx.ECB`.
+- Indexers check bounds by default. Only use `UnsafeRows` after establishing that the columns belong to the same chunk, optional data is present and row indices are valid. Stale or out-of-bounds access can corrupt memory.
+- To pack by bucket, put the counts in an `offsets` array with at least `bucketCount + 1` slots. Call `BucketPacking.TryBuildEnds(offsets, bucketCount, itemCount)` and then call `PushReverse(offsets, bucketCount, bucket, items, item)` serially in input order. Supply exactly the declared number of items per bucket. The resulting range for bucket b is `[offsets[b], offsets[b + 1])`, in reverse insertion order.
 
 ## 5. Queries
 

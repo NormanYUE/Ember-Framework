@@ -2,6 +2,19 @@
 
 All notable changes to the Ember ECS Framework.
 
+## [1.17.0] — Chunk pipelines and bucket packing
+
+- Bind required, optional and writable columns for Burst jobs with `SystemChunk`. Indexers check bounds by default. Explicit `UnsafeRows` views require valid row ranges and lifetimes.
+- Reuse chunk descriptors across synchronous stages with `ChunkPipelineSystem<TChunk>`. Structural changes are guarded until the callback exits. Complete jobs before returning.
+- Pack contiguous bucket ranges with `BucketPacking` and preserve reverse insertion order.
+- Safety builds resolve component names only on access violations to avoid allocations during successful checks.
+
+## [1.16.1] — Entity and component access
+
+- Reduce the cost of entity creation and destruction. Batch creation reuses indices by chunk. Batch destruction tracks free rows correctly across archetypes.
+- Speed up component reads, writes and structural changes. Batch moves can copy whole columns when the entire source chunk is selected in row order and the target has enough contiguous space.
+- `TryGetComponentRef<T>` returns `false` for data-free tags. `TrimExcess()` releases trailing empty chunks as well as pooled chunks.
+
 ## [1.16.0] — Batch entity creation and recycling
 
 ### Added
